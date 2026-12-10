@@ -25,7 +25,7 @@ ndarray = {version = "0.17.2", features=["serde", "rayon"]}
 pyo3 = { version = "0.29", features = ["abi3-py310"], optional = true }
 rayon = "1.12"
 serde = {version = "1.0.229", features = ["derive"]}
-indicatif = {version = "0.18", features = ["rayon"]}
+indicatif = {version = "0.18", features = ["rayon"], optional = true}
 ahash = {version = "0.8.8", features = ["serde"]}
 kiddo = {version = "6.3", optional = true, features = ["serde"]}
 
@@ -34,6 +34,8 @@ kiddo = {version = "6.3", optional = true, features = ["serde"]}
 # turns it on (pyproject.toml, [tool.maturin] features)
 default = []
 # The Python extension module `oxvox._oxvox`
-python = ["dep:pyo3", "dep:numpy", "dep:bincode"]
+python = ["dep:pyo3", "dep:numpy", "dep:bincode", "progress"]
+# Progress bars for `progress=true` queries. Without it the argument is accepted and ignored
+progress = ["dep:indicatif"]
 # Binds the `kiddo` crate as an extra "kiddo" search method, used as a benchmark baseline
 kiddo-baseline = ["dep:kiddo"]

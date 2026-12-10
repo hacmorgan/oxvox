@@ -19,7 +19,21 @@ pub mod kiddo;
 #[cfg(test)]
 mod tests;
 
+#[cfg(feature = "progress")]
 use indicatif::ProgressBar;
+
+/// Stand-in when the `progress` feature is off, so Rust users don't pull in indicatif
+#[cfg(not(feature = "progress"))]
+struct ProgressBar;
+
+#[cfg(not(feature = "progress"))]
+impl ProgressBar {
+    fn new(_total: u64) -> Self {
+        ProgressBar
+    }
+    fn inc(&self, _delta: u64) {}
+    fn finish_and_clear(&self) {}
+}
 use ndarray::parallel::prelude::*;
 use ndarray::{Array1, Array2, ArrayView2, Axis};
 

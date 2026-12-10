@@ -7,6 +7,9 @@
   for crates.io. The Python module sits behind a `python` feature that is off by default,
   so a Rust dependency pulls in neither pyo3, numpy nor bincode; the wheel build turns it
   on through `pyproject.toml`, so wheels are unchanged.
+- Progress bars (indicatif) sit behind a `progress` feature, which `python` turns on. Without
+  it, `progress=true` is accepted and ignored, so a Rust dependency does not pull in
+  indicatif.
 - The KD-tree (`index::kdtree::KdTree`), `KnnCollector`, `CountCollector`,
   `find_neighbours` and `count_neighbours` are generic over `index::Scalar`, implemented
   for `f32` and `f64`. `KdTree::from_points` builds a tree from a slice of points. The

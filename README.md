@@ -174,7 +174,7 @@ method compiled into the installed build.
 ### From Rust
 The spatial indices are also a Rust library on crates.io. The Python bindings sit
 behind the `python` feature, which is off by default, so a Rust dependency pulls in
-neither pyo3 nor numpy. The KD-tree and the k-nearest collector take f32 or f64
+neither pyo3, numpy nor indicatif (turn on the `progress` feature for progress bars). The KD-tree and the k-nearest collector take f32 or f64
 points:
 
 ```toml

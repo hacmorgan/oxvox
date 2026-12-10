@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.2.0 (unreleased)
+## 1.2.0 (2026-12-10)
 
 ### Added
 - oxvox is a Rust library too (crate type `rlib` next to the extension's `cdylib`), ready

@@ -36,3 +36,4 @@ test: # Run all tests (rust unit tests, then python tests)
 lint: # Check rust formatting and run clippy with warnings denied
 	@cargo fmt --check
 	@cargo clippy --all-targets -- -D warnings
+	@cargo clippy --all-targets --features python -- -D warnings

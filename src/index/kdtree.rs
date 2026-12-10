@@ -4,11 +4,14 @@
 //! slice, and the tree is stored as a flat vector of nodes. Splits are at the median of
 //! the widest axis of each node's bounding box, so the depth is always about
 //! `log2(N / LEAF_SIZE)`.
+//!
+//! The tree is generic over the coordinate type ([`Scalar`]: f32 or f64), so Rust users
+//! can index f64 points without rounding them.
 
 use ndarray::ArrayView2;
 use serde::{Deserialize, Serialize};
 
-use super::{CandidateVisitor, NeighbourIndex, Point, distance_sq, to_points};
+use super::{CandidateVisitor, NeighbourIndex, Point, Scalar, distance_sq, to_points};
 
 /// Maximum number of points in a leaf
 pub(super) const LEAF_SIZE: usize = 16;
@@ -24,9 +27,10 @@ const LEAF: u8 = 3;
 const MAX_DEPTH: usize = 64;
 
 #[derive(Serialize, Deserialize, Clone, Copy)]
-pub(super) struct Node {
+#[serde(bound = "")]
+pub(super) struct Node<T: Scalar = f32> {
     /// Split coordinate (unused for leaves)
-    split_value: f32,
+    split_value: T,
     /// Axis split on, or `LEAF`
     split_dim: u8,
     /// Left child node index, or for a leaf the start of its point range
@@ -36,25 +40,34 @@ pub(super) struct Node {
 }
 
 #[derive(Serialize, Deserialize)]
-pub struct KdTree {
+#[serde(bound = "")]
+pub struct KdTree<T: Scalar = f32> {
     /// Search points, permuted so each leaf's points are contiguous
-    points: Vec<Point>,
+    points: Vec<Point<T>>,
     /// Original index of each stored point
     original_indices: Vec<u32>,
     /// Flat node storage; index 0 is the root
-    nodes: Vec<Node>,
+    nodes: Vec<Node<T>>,
 }
 
-impl KdTree {
+impl<T: Scalar> KdTree<T> {
     /// Build the tree
     ///
     /// Args:
     ///     search_points: Points to index (N, 3)
-    pub fn new(search_points: ArrayView2<f32>) -> Self {
-        let mut items: Vec<(Point, u32)> = to_points(search_points)
-            .into_iter()
+    pub fn new(search_points: ArrayView2<T>) -> Self {
+        Self::from_points(&to_points(search_points))
+    }
+
+    /// Build the tree over a slice of points, which it copies
+    ///
+    /// Args:
+    ///     search_points: Points to index; at most `u32::MAX` of them
+    pub fn from_points(search_points: &[Point<T>]) -> Self {
+        let mut items: Vec<(Point<T>, u32)> = search_points
+            .iter()
             .enumerate()
-            .map(|(idx, point)| (point, idx as u32))
+            .map(|(idx, &point)| (point, idx as u32))
             .collect();
 
         let nodes = if items.is_empty() {
@@ -83,10 +96,10 @@ impl KdTree {
     }
 }
 
-impl NeighbourIndex for KdTree {
+impl<T: Scalar> NeighbourIndex<T> for KdTree<T> {
     type Scratch = ();
 
-    fn search<V: CandidateVisitor>(&self, query: &Point, visitor: &mut V, _scratch: &mut ()) {
+    fn search<V: CandidateVisitor<T>>(&self, query: &Point<T>, visitor: &mut V, _scratch: &mut ()) {
         if !self.nodes.is_empty() {
             search_nodes(&self.nodes, 0, &self.points, query, visitor);
         }
@@ -102,14 +115,14 @@ impl NeighbourIndex for KdTree {
 /// Depth-first traversal, nearest child first, with the far child parked on an explicit
 /// stack along with a lower bound on its distance from the query. Shared with backends
 /// that embed KD subtrees inside another structure
-pub(super) fn search_nodes<V: CandidateVisitor>(
-    nodes: &[Node],
+pub(super) fn search_nodes<T: Scalar, V: CandidateVisitor<T>>(
+    nodes: &[Node<T>],
     root: u32,
-    points: &[Point],
-    query: &Point,
+    points: &[Point<T>],
+    query: &Point<T>,
     visitor: &mut V,
 ) {
-    let mut stack = [(root, 0f32); MAX_DEPTH];
+    let mut stack = [(root, T::ZERO); MAX_DEPTH];
     let mut depth = 1;
     while depth > 0 {
         depth -= 1;
@@ -130,7 +143,7 @@ pub(super) fn search_nodes<V: CandidateVisitor>(
             }
         } else {
             let diff = query[node.split_dim as usize] - node.split_value;
-            let (near, far) = if diff < 0.0 {
+            let (near, far) = if diff < T::ZERO {
                 (node.first, node.second)
             } else {
                 (node.second, node.first)
@@ -149,10 +162,10 @@ pub(super) fn search_nodes<V: CandidateVisitor>(
 /// (the root at 0), so subtrees can be built independently and spliced together (see
 /// `shift_node`). Leaves hold absolute point ranges, so `offset` must be where `items`
 /// sits in the final point array
-pub(super) fn build_nodes(items: &mut [(Point, u32)], offset: usize) -> Vec<Node> {
+pub(super) fn build_nodes<T: Scalar>(items: &mut [(Point<T>, u32)], offset: usize) -> Vec<Node<T>> {
     if items.len() <= LEAF_SIZE {
         return vec![Node {
-            split_value: 0.0,
+            split_value: T::ZERO,
             split_dim: LEAF,
             first: offset as u32,
             second: (offset + items.len()) as u32,
@@ -210,7 +223,7 @@ pub(super) fn build_nodes(items: &mut [(Point, u32)], offset: usize) -> Vec<Node
 /// Shift an internal node's child indices by `base`; leaves hold point ranges and are
 /// left alone
 #[inline(always)]
-pub(super) fn shift_node(node: Node, base: u32) -> Node {
+pub(super) fn shift_node<T: Scalar>(node: Node<T>, base: u32) -> Node<T> {
     if node.split_dim == LEAF {
         node
     } else {
@@ -223,9 +236,9 @@ pub(super) fn shift_node(node: Node, base: u32) -> Node {
 }
 
 /// Axis along which the points' bounding box is widest
-fn _widest_axis(items: &[(Point, u32)]) -> usize {
-    let mut low = [f32::INFINITY; 3];
-    let mut high = [f32::NEG_INFINITY; 3];
+fn _widest_axis<T: Scalar>(items: &[(Point<T>, u32)]) -> usize {
+    let mut low = [T::INFINITY; 3];
+    let mut high = [T::NEG_INFINITY; 3];
     for (point, _) in items {
         for axis in 0..3 {
             low[axis] = low[axis].min(point[axis]);

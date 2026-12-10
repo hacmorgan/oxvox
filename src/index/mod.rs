@@ -10,6 +10,7 @@
 pub mod graph;
 pub mod hybrid;
 pub mod kdtree;
+pub mod scalar;
 pub mod voxel;
 
 #[cfg(feature = "kiddo-baseline")]
@@ -22,8 +23,10 @@ use indicatif::ProgressBar;
 use ndarray::parallel::prelude::*;
 use ndarray::{Array1, Array2, ArrayView2, Axis};
 
+pub use scalar::Scalar;
+
 /// A point in 3D
-pub type Point = [f32; 3];
+pub type Point<T = f32> = [T; 3];
 
 /// Number of query points each parallel task handles at a time. Large enough that the
 /// per-task setup (allocating the candidate buffer) is amortised, small enough that
@@ -32,7 +35,7 @@ const QUERY_CHUNK_SIZE: usize = 256;
 
 /// Squared euclidean distance between two points
 #[inline(always)]
-pub fn distance_sq(a: &Point, b: &Point) -> f32 {
+pub fn distance_sq<T: Scalar>(a: &Point<T>, b: &Point<T>) -> T {
     let dx = a[0] - b[0];
     let dy = a[1] - b[1];
     let dz = a[2] - b[2];
@@ -45,14 +48,14 @@ pub fn distance_sq(a: &Point, b: &Point) -> f32 {
 /// whole region of space) can be before it is irrelevant, so they can prune; they call
 /// [`CandidateVisitor::done`] to find out whether the visitor already has everything
 /// it needs and the search can stop early
-pub trait CandidateVisitor {
+pub trait CandidateVisitor<T: Scalar = f32> {
     /// Squared distance beyond which candidates can no longer matter. Only candidates
     /// with `dist_sq < bound_sq()` are worth offering
-    fn bound_sq(&self) -> f32;
+    fn bound_sq(&self) -> T;
 
     /// Offer a candidate at squared distance `dist_sq` with original index `idx`. The
     /// visitor is responsible for rejecting candidates at or beyond its bound
-    fn visit(&mut self, dist_sq: f32, idx: u32);
+    fn visit(&mut self, dist_sq: T, idx: u32);
 
     /// Whether the search may stop before all candidates have been offered
     fn done(&self) -> bool;
@@ -68,7 +71,7 @@ pub trait CandidateVisitor {
 }
 
 /// A spatial index over a fixed set of search points
-pub trait NeighbourIndex: Send + Sync {
+pub trait NeighbourIndex<T: Scalar = f32>: Send + Sync {
     /// Per-thread working memory a search needs (visited marks, heaps, ...). `()` for
     /// backends that need none. The driver creates one per chunk of queries and reuses
     /// it, so backends never allocate per query
@@ -78,15 +81,20 @@ pub trait NeighbourIndex: Send + Sync {
     /// to the visitor (offering points beyond the bound is allowed, missing points
     /// within it is not, unless the backend is documented as approximate), stopping
     /// early once `visitor.done()`
-    fn search<V: CandidateVisitor>(
+    fn search<V: CandidateVisitor<T>>(
         &self,
-        query: &Point,
+        query: &Point<T>,
         visitor: &mut V,
         scratch: &mut Self::Scratch,
     );
 
     /// Number of search points in the index
     fn len(&self) -> usize;
+
+    /// Whether the index holds no search points
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 }
 
 /// Bounded collector of the k nearest candidates within a radius
@@ -96,17 +104,17 @@ pub trait NeighbourIndex: Send + Sync {
 /// candidate costs O(log k). Once `num_within_epsilon >= k` candidates closer than
 /// `epsilon` have been kept, the search is declared done (this is the approximate
 /// early-exit behaviour the `epsilon` argument has always had)
-pub struct KnnCollector {
+pub struct KnnCollector<T: Scalar = f32> {
     k: usize,
-    radius_sq: f32,
-    epsilon_sq: f32,
+    radius_sq: T,
+    epsilon_sq: T,
     /// Max-heap on squared distance, stored as a plain Vec we sift manually
-    heap: Vec<(f32, u32)>,
+    heap: Vec<(T, u32)>,
     num_within_epsilon: usize,
 }
 
-impl KnnCollector {
-    pub fn new(k: usize, radius: f32, epsilon: f32) -> Self {
+impl<T: Scalar> KnnCollector<T> {
+    pub fn new(k: usize, radius: T, epsilon: T) -> Self {
         KnnCollector {
             k,
             radius_sq: radius * radius,
@@ -124,7 +132,7 @@ impl KnnCollector {
 
     /// The kept candidates as `(squared distance, index)`, nearest first. Sorting
     /// destroys the heap order, so call `reset` before reusing the collector
-    pub fn sorted(&mut self) -> &[(f32, u32)] {
+    pub fn sorted(&mut self) -> &[(T, u32)] {
         self.heap.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
         &self.heap
     }
@@ -133,7 +141,7 @@ impl KnnCollector {
     pub fn write_sorted(
         &mut self,
         indices_row: &mut [i32],
-        distances_row: &mut [f32],
+        distances_row: &mut [T],
         original_indices: Option<&[u32]>,
     ) {
         let mut column = 0;
@@ -148,7 +156,7 @@ impl KnnCollector {
         }
         for column in column..indices_row.len() {
             indices_row[column] = -1;
-            distances_row[column] = -1.0;
+            distances_row[column] = T::PADDING;
         }
     }
 
@@ -186,9 +194,9 @@ impl KnnCollector {
     }
 }
 
-impl CandidateVisitor for KnnCollector {
+impl<T: Scalar> CandidateVisitor<T> for KnnCollector<T> {
     #[inline(always)]
-    fn bound_sq(&self) -> f32 {
+    fn bound_sq(&self) -> T {
         if self.heap.len() == self.k {
             // Once full, only candidates strictly closer than the current worst kept
             // one can displace it
@@ -199,7 +207,7 @@ impl CandidateVisitor for KnnCollector {
     }
 
     #[inline(always)]
-    fn visit(&mut self, dist_sq: f32, idx: u32) {
+    fn visit(&mut self, dist_sq: T, idx: u32) {
         if dist_sq >= self.bound_sq() || self.k == 0 {
             return;
         }
@@ -229,50 +237,55 @@ impl CandidateVisitor for KnnCollector {
 
 /// Counts candidates within a radius, optionally weighting each by the normalised
 /// kernel `(1 - distance / radius) ^ p`
-pub struct CountCollector {
-    radius_sq: f32,
-    inv_radius: f32,
-    weight: Option<f32>,
-    total: f32,
+pub struct CountCollector<T: Scalar = f32> {
+    radius_sq: T,
+    inv_radius: T,
+    weight: Option<T>,
+    total: T,
 }
 
-impl CountCollector {
-    pub fn new(radius: f32, weight: Option<f32>) -> Self {
+impl<T: Scalar> CountCollector<T> {
+    pub fn new(radius: T, weight: Option<T>) -> Self {
         CountCollector {
             radius_sq: radius * radius,
-            inv_radius: 1.0 / radius,
+            inv_radius: T::ONE / radius,
             weight,
-            total: 0.0,
+            total: T::ZERO,
         }
     }
 
     pub fn reset(&mut self) {
-        self.total = 0.0;
+        self.total = T::ZERO;
     }
 
-    pub fn total(&self) -> f32 {
+    pub fn total(&self) -> T {
         self.total
     }
 }
 
-impl CandidateVisitor for CountCollector {
+impl<T: Scalar> CandidateVisitor<T> for CountCollector<T> {
     #[inline(always)]
-    fn bound_sq(&self) -> f32 {
+    fn bound_sq(&self) -> T {
         self.radius_sq
     }
 
     #[inline(always)]
-    fn visit(&mut self, dist_sq: f32, _idx: u32) {
+    fn visit(&mut self, dist_sq: T, _idx: u32) {
         if dist_sq >= self.radius_sq {
             return;
         }
-        self.total += match self.weight {
-            None => 1.0,
-            Some(p) => {
-                let falloff = 1.0 - dist_sq.sqrt() * self.inv_radius;
-                if p == 1.0 { falloff } else { falloff.powf(p) }
-            }
-        };
+        self.total = self.total
+            + match self.weight {
+                None => T::ONE,
+                Some(p) => {
+                    let falloff = T::ONE - dist_sq.sqrt() * self.inv_radius;
+                    if p == T::ONE {
+                        falloff
+                    } else {
+                        falloff.powf(p)
+                    }
+                }
+            };
     }
 
     #[inline(always)]
@@ -282,7 +295,7 @@ impl CandidateVisitor for CountCollector {
 }
 
 /// Convert an `(N, 3)` array view into a vector of points
-pub fn to_points(points: ArrayView2<f32>) -> Vec<Point> {
+pub fn to_points<T: Scalar>(points: ArrayView2<T>) -> Vec<Point<T>> {
     points
         .axis_iter(Axis(0))
         .map(|row| [row[0], row[1], row[2]])
@@ -306,18 +319,18 @@ pub fn to_points(points: ArrayView2<f32>) -> Vec<Point> {
 /// Returns:
 ///     Indices of neighbours (Q, k), -1 padded
 ///     Distances to neighbours (Q, k), -1 padded
-pub fn find_neighbours<I: NeighbourIndex>(
+pub fn find_neighbours<T: Scalar, I: NeighbourIndex<T>>(
     index: &I,
     original_indices: Option<&[u32]>,
-    query_points: ArrayView2<f32>,
+    query_points: ArrayView2<T>,
     num_neighbours: usize,
-    radius: f32,
-    epsilon: f32,
+    radius: T,
+    epsilon: T,
     progress: bool,
-) -> (Array2<i32>, Array2<f32>) {
+) -> (Array2<i32>, Array2<T>) {
     let num_queries = query_points.shape()[0];
     let mut indices = Array2::<i32>::from_elem([num_queries, num_neighbours], -1);
-    let mut distances = Array2::<f32>::from_elem([num_queries, num_neighbours], -1.0);
+    let mut distances = Array2::<T>::from_elem([num_queries, num_neighbours], T::PADDING);
     let bar = _progress_bar(num_queries, progress);
 
     // Process queries in contiguous chunks so each task reuses one candidate buffer,
@@ -379,15 +392,15 @@ pub fn find_neighbours<I: NeighbourIndex>(
 ///
 /// Returns:
 ///     Neighbour count or weighted sum per query point (Q,)
-pub fn count_neighbours<I: NeighbourIndex>(
+pub fn count_neighbours<T: Scalar, I: NeighbourIndex<T>>(
     index: &I,
-    query_points: ArrayView2<f32>,
-    radius: f32,
-    weight: Option<f32>,
+    query_points: ArrayView2<T>,
+    radius: T,
+    weight: Option<T>,
     progress: bool,
-) -> Array1<f32> {
+) -> Array1<T> {
     let num_queries = query_points.shape()[0];
-    let mut counts = Array1::<f32>::zeros(num_queries);
+    let mut counts = Array1::<T>::from_elem(num_queries, T::ZERO);
     let bar = _progress_bar(num_queries, progress);
 
     counts

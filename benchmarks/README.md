@@ -11,7 +11,7 @@ built from them.
 
 ```bash
 pip install -e ".[bench]"                                # scipy, open3d, plotly
-maturin develop --release --features kiddo-baseline      # adds method="kiddo"
+maturin develop --release --features python,kiddo-baseline # adds method="kiddo"
 python -m benchmarks.run --quick                         # smoke grid, a few minutes
 python -m benchmarks.run                                 # the full grid, about two hours
 python -m benchmarks.report                              # results/report.html

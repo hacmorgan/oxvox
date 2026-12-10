@@ -102,6 +102,9 @@ class OxVoxNNS:
             shipped
     """
 
+    # Searchers pickled before the dtype option existed are float32
+    dtype: np.dtype = np.dtype(np.float32)
+
     def __init__(
         self,
         search_points: npt.NDArray[np.floating],
@@ -110,6 +113,7 @@ class OxVoxNNS:
         cells_per_radius: int = 1,
         subtree_threshold: int = 64,
         graph_degree: int = 16,
+        dtype: npt.DTypeLike = np.float32,
     ) -> None:
         """
         Construct neighbour searcher object
@@ -132,16 +136,24 @@ class OxVoxNNS:
             graph_degree: For "graph", how many nearest neighbours each search point is
                 linked to. Recall is high for `num_neighbours <= graph_degree` and
                 degrades gradually above it
+            dtype: Coordinate type the index holds and queries use: `np.float32`, or
+                `np.float64` with `method="kdtree"` (or "auto"), which keeps the points'
+                full precision. Distances and weighted counts come back in this dtype
         """
-        # The rust engine strictly expects 3-column unstructured arrays of 32-bit
-        # floats, so we must convert structured arrays to unstructured and ensure we
-        # only have 32-bit values
+        self.dtype = np.dtype(dtype)
+        if self.dtype not in (np.float32, np.float64):
+            raise ValueError(f"dtype must be float32 or float64, got {self.dtype}")
+
+        # The rust engine strictly expects 3-column unstructured arrays of `dtype`, so
+        # we must convert structured arrays to unstructured and cast the values
         search_points = self._sanitise_points(search_points)
 
         # "auto" asks oxvox to choose; everything else is taken literally
         resolved_method = (
             choose_auto_method(num_points=len(search_points)) if method == "auto" else method
         )
+        if self.dtype == np.float64 and resolved_method != "kdtree":
+            raise ValueError(f'dtype float64 needs method "kdtree", got {resolved_method!r}')
 
         # Construct internal rust neighbour searcher
         self.engine = OxVoxNNSEngine(
@@ -173,7 +185,7 @@ class OxVoxNNS:
         num_threads: int = 0,
         epsilon: float = 0,
         progress: bool = False,
-    ) -> tuple[npt.NDArray[np.int32], npt.NDArray[np.float32]]:
+    ) -> tuple[npt.NDArray[np.int32], npt.NDArray[np.float32 | np.float64]]:
         """
         Find neighbours in search points within range for all given query points
 
@@ -209,7 +221,7 @@ class OxVoxNNS:
         num_threads: int = 0,
         distance_weight_factor: float | None = None,
         progress: bool = False,
-    ) -> npt.NDArray[np.uint32 | np.float32]:
+    ) -> npt.NDArray[np.uint32 | np.float32 | np.float64]:
         """
         Count neighbours in search points within range for all given query points
 
@@ -237,7 +249,7 @@ class OxVoxNNS:
         Returns:
             Neighbour count for each query point (Q,). An array of `uint32` exact
             counts when `distance_weight_factor` is `None`, otherwise an array of
-            `float32` distance-weighted sums
+            distance-weighted sums in the searcher's dtype
         """
         counts = self.engine.count_neighbours(
             self._sanitise_points(query_points),
@@ -257,11 +269,10 @@ class OxVoxNNS:
         """
         return self.engine.grid_stats()
 
-    @staticmethod
-    def _sanitise_points(points: npt.NDArray[np.floating]) -> npt.NDArray[np.float32]:
+    def _sanitise_points(self, points: npt.NDArray[np.floating]) -> npt.NDArray[np.floating]:
         """
         Prepare pointcloud arrays to be used by rust engine, which expects C-contiguous
-        (N, 3) arrays of 32-bit floats
+        (N, 3) arrays of the searcher's dtype
 
         Args:
             points: Pointcloud to be sanitised
@@ -270,8 +281,8 @@ class OxVoxNNS:
             Pointcloud, ready to be passed into rust engine
         """
         if points.dtype.names is not None:
-            points = structured_to_unstructured(points[["x", "y", "z"]], dtype=np.float32)
-        return np.ascontiguousarray(points, dtype=np.float32)
+            points = structured_to_unstructured(points[["x", "y", "z"]], dtype=self.dtype)
+        return np.ascontiguousarray(points, dtype=self.dtype)
 
 
 __all__ = [

@@ -177,7 +177,7 @@ built from them:
 
 ```bash
 pip install -e ".[bench]"
-maturin develop --release --features kiddo-baseline
+maturin develop --release --features python,kiddo-baseline
 python -m benchmarks.run --quick        # smoke grid, a few minutes
 python -m benchmarks.report             # benchmarks/results/report.html
 ```

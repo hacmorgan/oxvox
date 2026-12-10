@@ -196,6 +196,7 @@ class OxVox(Competitor):
         method: str = "voxel",
         cells_per_radius: int = 1,
         label: str | None = None,
+        dtype: npt.DTypeLike = np.float32,
     ) -> None:
         from oxvox.nns import EXACT_METHODS, OxVoxNNS
 
@@ -203,7 +204,7 @@ class OxVox(Competitor):
         self.exact = method in EXACT_METHODS
         self._method = method
         self._nns = OxVoxNNS(
-            points, radius, method=method, cells_per_radius=cells_per_radius
+            points, radius, method=method, cells_per_radius=cells_per_radius, dtype=dtype
         )
 
     def find_neighbours(
@@ -222,7 +223,10 @@ class OxVox(Competitor):
 
 
 def _oxvox_factory(
-    method: str, cells_per_radius: int = 1, label: str | None = None
+    method: str,
+    cells_per_radius: int = 1,
+    label: str | None = None,
+    dtype: npt.DTypeLike = np.float32,
 ) -> Callable[[npt.NDArray[np.float32], float], Competitor]:
     """
     Build a zero-configuration constructor for one oxvox backend
@@ -231,6 +235,7 @@ def _oxvox_factory(
         method: oxvox `method` name
         cells_per_radius: Grid cells per search radius, for the grid-based methods
         label: Name to show in the report, defaulting to "oxvox <method>"
+        dtype: Coordinate type the index holds (float64 for the KD-tree only)
 
     Returns:
         A callable taking `(points, radius)`, as every competitor constructor does
@@ -243,6 +248,7 @@ def _oxvox_factory(
             method=method,
             cells_per_radius=cells_per_radius,
             label=label,
+            dtype=dtype,
         )
 
     return construct
@@ -256,6 +262,7 @@ COMPETITORS: dict[str, Callable[[npt.NDArray[np.float32], float], Competitor]] =
     "oxvox-voxel": _oxvox_factory("voxel", label="oxvox voxel"),
     "oxvox-voxel-c2": _oxvox_factory("voxel", cells_per_radius=2, label="oxvox voxel (c=2)"),
     "oxvox-kdtree": _oxvox_factory("kdtree"),
+    "oxvox-kdtree-f64": _oxvox_factory("kdtree", label="oxvox kdtree (f64)", dtype=np.float64),
     "oxvox-hybrid": _oxvox_factory("hybrid"),
     "oxvox-graph": _oxvox_factory("graph"),
     "oxvox-kiddo": _oxvox_factory("kiddo"),
@@ -284,7 +291,7 @@ def available_competitors() -> list[str]:
     usable: list[str] = []
     for key in COMPETITORS:
         if key.startswith("oxvox-"):
-            method = key.removeprefix("oxvox-").removesuffix("-c2")
+            method = key.removeprefix("oxvox-").removesuffix("-c2").removesuffix("-f64")
             if method in oxvox_methods:
                 usable.append(key)
         elif importlib.util.find_spec(key) is not None:

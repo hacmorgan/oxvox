@@ -92,6 +92,16 @@ scored no better than always choosing the KD-tree. See
 `oxvox.nns.choose_auto_method` for the numbers, and `grid_stats()` if you want to look
 at the grid's occupancy (cell count, max and mean points per cell) and decide yourself.
 
+### float64 points
+`dtype=np.float64` keeps the points' full precision, for clouds far from the origin
+(UTM coordinates, say) where float32 rounds away millimetres. Only the KD-tree holds
+float64 points (`method="kdtree"`, or `"auto"`), queries must then be float64 too,
+and distances and weighted counts come back as float64:
+
+```python
+nns = OxVoxNNS(search_points, search_radius, method="kdtree", dtype=np.float64)
+```
+
 ### Which method should I use?
 From the benchmark in [`benchmarks/`](benchmarks/README.md) (five synthetic cloud
 families and two 16M-point laser scans, point counts from 1e4 to 1.6e7, k in
@@ -161,6 +171,36 @@ ordering; they are tested against a brute-force reference and against each other
 method compiled into the installed build.
 
 
+### From Rust
+The spatial indices are also a Rust library on crates.io. The Python bindings sit
+behind the `python` feature, which is off by default, so a Rust dependency pulls in
+neither pyo3 nor numpy. The KD-tree and the k-nearest collector take f32 or f64
+points:
+
+```toml
+[dependencies]
+oxvox = "1.2"
+```
+
+```rust
+use oxvox::index::kdtree::KdTree;
+use oxvox::index::{KnnCollector, NeighbourIndex};
+
+let points: Vec<[f64; 3]> = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 2.0, 0.0]];
+let tree = KdTree::from_points(&points);
+let mut nearest = KnnCollector::new(2, f64::INFINITY, 0.0);
+tree.search(&[0.1, 0.0, 0.0], &mut nearest, &mut ());
+// (squared distance, stored position), nearest first; map positions back to `points`
+for &(dist_sq, stored) in nearest.sorted() {
+    let index = tree.original_indices()[stored as usize];
+    println!("{index} at {}", dist_sq.sqrt());
+}
+```
+
+`index::find_neighbours` and `index::count_neighbours` run a whole batch of queries
+in parallel on the current rayon pool, as the Python methods do.
+
+
 ## Tests
 All test files are executable for spot-testing functionality
 
@@ -204,7 +244,8 @@ patch .github/workflows/CI.yml /tmp/CI.patch
 ```
 
 4. Update the version in `Cargo.toml` (this is the single source of truth for the
-   package version; `pyproject.toml` picks it up via `dynamic = ["version"]`)
+   package version, for both PyPI and crates.io; `pyproject.toml` picks it up via
+   `dynamic = ["version"]`)
 ```toml
 [package]
 name = "oxvox"
@@ -221,3 +262,8 @@ git commit -am "Push version 1.0.0"
 git tag 1.0.0
 git push --tags
 ```
+
+The tag's CI run uploads the wheels to PyPI and then publishes the crate to crates.io
+(`cargo publish`, with the `CARGO_REGISTRY_TOKEN` repository secret). Check the crate
+first with `cargo publish --dry-run`: it builds the packaged source on its own, without
+the Python sources, benchmarks or docs, which `Cargo.toml` excludes.

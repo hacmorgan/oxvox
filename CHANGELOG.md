@@ -1,5 +1,56 @@
 # Changelog
 
+## 1.2.0 (2026-12-10)
+
+### Added
+- oxvox is a Rust library too (crate type `rlib` next to the extension's `cdylib`), ready
+  for crates.io. The Python module sits behind a `python` feature that is off by default,
+  so a Rust dependency pulls in neither pyo3, numpy nor bincode; the wheel build turns it
+  on through `pyproject.toml`, so wheels are unchanged.
+- Progress bars (indicatif) sit behind a `progress` feature, which `python` turns on. Without
+  it, `progress=true` is accepted and ignored, so a Rust dependency does not pull in
+  indicatif.
+- The KD-tree (`index::kdtree::KdTree`), `KnnCollector`, `CountCollector`,
+  `find_neighbours` and `count_neighbours` are generic over `index::Scalar`, implemented
+  for `f32` and `f64`. `KdTree::from_points` builds a tree from a slice of points. The
+  other backends stay f32.
+- `OxVoxNNS(..., method="kdtree", dtype=np.float64)` keeps float64 points at full
+  precision (`"auto"` works too, since it resolves to the KD-tree). Queries must then be
+  float64, and distances and weighted counts come back as float64. Other methods refuse
+  float64 rather than round it. Pickles made by 1.1 still load.
+- The benchmark harness has an `oxvox-kdtree-f64` competitor and `--point-count` and
+  `--neighbour-count` options.
+- CI publishes the crate to crates.io after the PyPI upload on a tag, with the
+  `CARGO_REGISTRY_TOKEN` secret.
+
+### Changed
+- `Cargo.toml` gives the licence as `BSD-3-Clause` and leaves the benchmarks, docs and
+  Python sources out of the crate.
+- `maturin develop --features ...` replaces the features in `pyproject.toml`, so a build
+  with extra features must name `python` too: `maturin develop --release --features
+  python,kiddo-baseline`.
+
+### f32 against f64
+Measured with `benchmarks.run` on a 20-core laptop, against the f32 KD-tree, on two
+synthetic families (cylinder shell and Gaussian clusters, 1M points each) and a 3M-point
+LiDAR crop (and its 1M subsample), at four densities (three radii on the scan), k in
+{8, 16, 64}, and query batches of 1e3, 1e5 and 1e6. Query time is the median ratio over
+those runs; the f64 answers agree with scipy everywhere (positional recall 1.0, largest
+distance error 2e-9 m).
+
+| cloud | k = 8 | k = 16 | k = 64 | build | index memory |
+|---|---|---|---|---|---|
+| cylinder shell, 1M | 1.19x | 1.18x | 1.28x | 1.4x | 2.1x |
+| Gaussian clusters, 1M | 1.24x | 1.20x | 1.21x | 1.8x | 1.9x |
+| LiDAR crop, 1M | 1.23x | 1.20x | 1.24x | 1.5x | 2.1x |
+| LiDAR crop, 3M | 1.10x | 1.13x | 1.16x | 1.8x | 2.1x |
+
+So f64 costs about a fifth more query time and twice the memory: use it when the
+coordinates need it. On the same runs kiddo's f32 tree took a median 0.6x to 1.45x the
+oxvox f32 tree's query time: level on the clusters (0.88x to 1.06x), faster on the 3M
+crop at k = 8 and 16 (0.61x, 0.65x), slower on the cylinder shell (1.28x to 1.45x) and
+the 1M crop (1.13x to 1.17x).
+
 ## 1.1.0 (2026-09-21)
 
 ### Added

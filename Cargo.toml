@@ -1,30 +1,41 @@
 [package]
 name = "oxvox"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2024"
 authors = ["Hamish Morgan <ham430@gmail.com>"]
 description = "Performant operations on array & pointcloud data, written in Rust"
 readme = "README.md"
 repository = "https://github.com/hacmorgan/oxvox"
-license-file =  "LICENSE"
-keywords = ["nearest", "neighbour", "pointcloud", "array", "ndarray", "python"]
+license = "BSD-3-Clause"
+keywords = ["nearest", "neighbour", "pointcloud", "kdtree", "python"]
+categories = ["science", "algorithms", "data-structures"]
+# Keep the crate to its source: the benchmark results and report, the Python package
+# and the docs are for the repository and the wheel, not for Rust users
+exclude = ["benchmarks/", "docs/", "python/", ".github/", "Makefile", "pyproject.toml"]
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 [lib]
 name = "oxvox"
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-bincode = "1.3.3"
-numpy = "0.29"
+bincode = { version = "1.3.3", optional = true }
+numpy = { version = "0.29", optional = true }
 ndarray = {version = "0.17.2", features=["serde", "rayon"]}
-pyo3 = { version = "0.29", features = ["abi3-py310"] }
+pyo3 = { version = "0.29", features = ["abi3-py310"], optional = true }
 rayon = "1.12"
 serde = {version = "1.0.229", features = ["derive"]}
-indicatif = {version = "0.18", features = ["rayon"]}
+indicatif = {version = "0.18", features = ["rayon"], optional = true}
 ahash = {version = "0.8.8", features = ["serde"]}
 kiddo = {version = "6.3", optional = true, features = ["serde"]}
 
 [features]
+# Off by default, so Rust users get the indices without pyo3 or numpy. The wheel build
+# turns it on (pyproject.toml, [tool.maturin] features)
+default = []
+# The Python extension module `oxvox._oxvox`
+python = ["dep:pyo3", "dep:numpy", "dep:bincode", "progress"]
+# Progress bars for `progress=true` queries. Without it the argument is accepted and ignored
+progress = ["dep:indicatif"]
 # Binds the `kiddo` crate as an extra "kiddo" search method, used as a benchmark baseline
 kiddo-baseline = ["dep:kiddo"]

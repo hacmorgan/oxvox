@@ -33,7 +33,7 @@ Repository = "https://github.com/hacmorgan/oxvox"
 Issues = "https://github.com/hacmorgan/oxvox/issues"
 
 [tool.maturin]
-features = ["pyo3/extension-module"]
+features = ["python", "pyo3/extension-module"]
 # compatibility = "linux"  # not just GNU
 python-source = "python"
 module-name = "oxvox._oxvox"

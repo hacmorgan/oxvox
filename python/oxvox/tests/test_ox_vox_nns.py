@@ -444,3 +444,65 @@ def test_forked_child_can_build_and_query_after_parent_used_oxvox() -> None:
         pytest.fail("forked child hung while building/querying an OxVoxNNS")
     assert process.exitcode == 0
     assert np.array_equal(result_queue.get(timeout=10), expected_indices)
+
+
+def test_float64_kdtree_keeps_full_precision() -> None:
+    """
+    With dtype float64 the KD-tree keeps coordinates that float32 would round: points a
+    millimetre apart at UTM-sized offsets stay distinct, and the distances match a
+    float64 brute force exactly
+    """
+    rng = np.random.default_rng(seed=7)
+    offset = np.array([500_000.0, 6_000_000.0, 0.0])
+    search_points = offset + rng.random((2_000, 3)) * 5.0
+    query_points = search_points[::17] + 0.001
+    num_neighbours = 8
+
+    nns = OxVoxNNS(search_points, 1.0, method="kdtree", dtype=np.float64)
+    indices, distances = nns.find_neighbours(query_points, num_neighbours)
+    assert distances.dtype == np.float64
+
+    brute = np.linalg.norm(query_points[:, None, :] - search_points[None, :, :], axis=2)
+    expected = np.sort(np.where(brute < 1.0, brute, np.inf), axis=1)[:, :num_neighbours]
+    found = indices >= 0
+    assert np.array_equal(found, np.isfinite(expected))
+    assert np.allclose(distances[found], expected[found], rtol=0, atol=1e-12)
+    picked = np.linalg.norm(search_points[indices] - query_points[:, None, :], axis=2)
+    assert np.allclose(picked[found], distances[found], rtol=0, atol=1e-12)
+
+    counts = nns.count_neighbours(query_points)
+    assert np.array_equal(counts, np.sum(brute < 1.0, axis=1))
+
+    # A float32 tree cannot tell these points apart from their neighbours this precisely
+    f32_distances = OxVoxNNS(search_points, 1.0, method="kdtree").find_neighbours(
+        query_points, num_neighbours
+    )[1]
+    assert not np.allclose(f32_distances[found], expected[found], rtol=0, atol=1e-6)
+
+    unpickled = pickle.loads(pickle.dumps(nns))
+    assert np.array_equal(unpickled.find_neighbours(query_points, num_neighbours)[1], distances)
+
+
+def test_float64_needs_the_kdtree() -> None:
+    """
+    Only the KD-tree holds float64 points; other methods refuse rather than round
+    """
+    with pytest.raises(ValueError, match="float64"):
+        OxVoxNNS(TEST_SEARCH_POINTS, 1.0, method="voxel", dtype=np.float64)
+    with pytest.raises(ValueError, match="dtype"):
+        OxVoxNNS(TEST_SEARCH_POINTS, 1.0, method="kdtree", dtype=np.int32)
+    assert OxVoxNNS(TEST_SEARCH_POINTS, 1.0, method="auto", dtype=np.float64).method == "kdtree"
+
+
+def test_engine_rejects_mixed_dtypes() -> None:
+    """
+    The engine itself refuses queries whose dtype differs from its search points'
+    """
+    from oxvox import OxVoxNNSEngine
+
+    engine = OxVoxNNSEngine(TEST_SEARCH_POINTS.astype(np.float64), 1.0, method="kdtree")
+    with pytest.raises(ValueError, match="float64"):
+        engine.find_neighbours(TEST_SEARCH_POINTS, 2)
+    engine = OxVoxNNSEngine(TEST_SEARCH_POINTS, 1.0, method="kdtree")
+    with pytest.raises(ValueError, match="float32"):
+        engine.count_neighbours(TEST_SEARCH_POINTS.astype(np.float64))

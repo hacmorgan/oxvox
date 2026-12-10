@@ -6,7 +6,9 @@ use super::graph::KnnGraph;
 use super::hybrid::HybridGrid;
 use super::kdtree::KdTree;
 use super::voxel::VoxelGrid;
-use super::{NeighbourIndex, Point, count_neighbours, distance_sq, find_neighbours, to_points};
+use super::{
+    KnnCollector, NeighbourIndex, Point, count_neighbours, distance_sq, find_neighbours, to_points,
+};
 
 /// Tiny deterministic pseudo-random generator (xorshift), so tests need no extra crates
 struct Rng(u64);
@@ -383,4 +385,36 @@ fn graph_counts_never_exceed_the_exact_count() {
     }
     let recall = total_approx / total_exact;
     assert!(recall > 0.95, "count recall {recall}");
+}
+
+/// The f64 tree must find exactly the brute-force f64 neighbours: the same distances,
+/// computed the same way, in the same order
+#[test]
+fn f64_kdtree_matches_brute_force() {
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    // Offset far from the origin, where f32 would round millimetres away
+    let search: Vec<Point<f64>> = (0..5_000)
+        .map(|_| {
+            [
+                500_000.0 + rng.uniform(0.0, 10.0) as f64,
+                6_000_000.0 + rng.uniform(0.0, 10.0) as f64,
+                rng.uniform(0.0, 3.0) as f64,
+            ]
+        })
+        .collect();
+    let tree = KdTree::from_points(&search);
+    let mut collector = KnnCollector::<f64>::new(20, f64::INFINITY, 0.0);
+    for query in search.iter().step_by(37) {
+        collector.reset();
+        tree.search(query, &mut collector, &mut ());
+        let got: Vec<f64> = collector.sorted().iter().map(|&(d, _)| d).collect();
+        let mut want: Vec<f64> = search.iter().map(|p| distance_sq(query, p)).collect();
+        want.sort_by(f64::total_cmp);
+        want.truncate(20);
+        assert_eq!(got, want);
+        for &(d, stored) in collector.sorted() {
+            let original = tree.original_indices()[stored as usize] as usize;
+            assert_eq!(distance_sq(query, &search[original]), d);
+        }
+    }
 }

@@ -300,6 +300,20 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
         help="competitor key to run (repeatable); defaults to every importable one",
     )
     parser.add_argument(
+        "--point-count",
+        action="append",
+        dest="point_counts",
+        type=int,
+        help="synthetic cloud size to run (repeatable); defaults to the grid's",
+    )
+    parser.add_argument(
+        "--neighbour-count",
+        action="append",
+        dest="neighbour_counts",
+        type=int,
+        help="k to run (repeatable); defaults to the grid's",
+    )
+    parser.add_argument(
         "--real-pointcloud",
         action="append",
         dest="real_pointclouds",
@@ -368,9 +382,13 @@ def main(argv: list[str] | None = None) -> int:
     competitor_keys = arguments.competitors or available_competitors()
     logger.info("competitors: %s", ", ".join(competitor_keys))
 
-    point_counts = QUICK_POINT_COUNTS if arguments.quick else FULL_POINT_COUNTS
+    point_counts = arguments.point_counts or (
+        QUICK_POINT_COUNTS if arguments.quick else FULL_POINT_COUNTS
+    )
     density_targets = QUICK_DENSITY_TARGETS if arguments.quick else FULL_DENSITY_TARGETS
-    neighbour_counts = list(QUICK_NEIGHBOUR_COUNTS if arguments.quick else FULL_NEIGHBOUR_COUNTS)
+    neighbour_counts = arguments.neighbour_counts or list(
+        QUICK_NEIGHBOUR_COUNTS if arguments.quick else FULL_NEIGHBOUR_COUNTS
+    )
     query_counts = list(QUICK_QUERY_COUNTS if arguments.quick else FULL_QUERY_COUNTS)
     query_counts = [min(count, arguments.max_queries) for count in query_counts]
     dataset_names = arguments.datasets or list(
